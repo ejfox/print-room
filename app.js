@@ -5,10 +5,13 @@
 // the data; nothing about the plan is hard-coded here.
 
 import {makePile} from './pile.js';
+import {makeFoldMap} from './fold.js';
 
 const DATA = await fetch('gallery.json').then(response => response.json());
 // who the room belongs to, for the printed catalogue (gallery.json `site`; the 417am room predates it)
 const SITE = {name: '417am', url: '417am.party/print-room', ...DATA.site};
+// set once the 3D view exists: lets textures that finish loading (fold maps) ask for a redraw
+let invalidateSoon = () => {};
 // the entrance room's floor is covered in letter-size prints you can kick around
 const PILE_ROOM = 0;
 const PILE_COUNT = 1024;
@@ -863,7 +866,17 @@ function buildSpace(T, scene, works) {
     surface(note.w, height / PX, material, 0, note.top - height / PX / 2, 0, 0, group);
   }
   mergeStatic(T, scene, roomGroups);
-  return {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts};
+  // folding maps (gallery.json `folds`), added after the merge so their panels can move
+  const folds = (DATA.folds ?? []).map(spec => {
+    const texture = new T.TextureLoader().load(spec.image, () => invalidateSoon());
+    texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 8;
+    const fold = makeFoldMap(T, {...spec, texture});
+    fold.root.position.set(spec.x, spec.y, spec.z); fold.root.rotation.y = spec.yaw ?? 0;
+    scene.add(fold.root);
+    for (const mesh of fold.meshes) mesh.userData.fold = fold;
+    return fold;
+  });
+  return {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts, folds};
 }
 
 // Static scenery costs a draw call per mesh: thousands of frames, walls, slabs and benches.
@@ -1536,7 +1549,7 @@ function walkable(T) {
   scene.fog = new T.Fog(scene.background, 24, 64);
   // nothing past the fog's end (64 m) shows but fog colour, so nothing past it is drawn
   const camera = new T.PerspectiveCamera(58, 1, .07, 64); camera.rotation.order = 'YXZ';
-  const {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts} = buildSpace(T, scene, works);
+  const {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts, folds} = buildSpace(T, scene, works);
   // ---------- live scripts: compile when you come near, run only in the room you're in ----------
   function scriptsNear(index) {
     for (const mount of scriptMounts) {
@@ -1825,6 +1838,7 @@ function walkable(T) {
   function invalidate() {
     if (!frame) frame = requestAnimationFrame(render);
   }
+  invalidateSoon = invalidate;
   // walking has weight: velocity eases toward the keys, the head bobs with the stride
   function step(dt) {
     const forwardAmount = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
@@ -2098,6 +2112,8 @@ function walkable(T) {
       paper = pile.step(Math.min(wall, .05));
     }
     foot.x = camera.position.x; foot.z = camera.position.z;
+    let folding = false;
+    for (const fold of folds) folding = fold.step(wall) || folding;
     refine();
     renderer.render(scene, camera);
     drawMap(camera.position, yaw);
@@ -2108,7 +2124,7 @@ function walkable(T) {
       updateScreens();
     }
     const scriptsLive = stepScripts(wall);
-    if (glide || walking() || light !== lit || paper || zooming || screensLive || scriptsLive) invalidate();
+    if (glide || walking() || light !== lit || paper || folding || zooming || screensLive || scriptsLive) invalidate();
     else last = 0;
   }
   function tint() {
@@ -2192,6 +2208,12 @@ function walkable(T) {
   });
   canvas.addEventListener('pointerup', event => {
     if (!drag || drag.id !== event.pointerId || drag.moved) return;
+    // a folding map within reach: open it, or fold it back up
+    if (folds.length) {
+      aim(event);
+      const hit = ray.intersectObjects(folds.flatMap(fold => fold.meshes), false)[0];
+      if (hit && hit.distance < 6) { hit.object.userData.fold.toggle(); invalidate(); return; }
+    }
     const printFace = pick(event);
     if (printFace) { approach(printFace.userData.work, printFace); return; }
     // a sheet of paper within reach: punt it
@@ -2225,6 +2247,9 @@ function walkable(T) {
   canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); stopTour(); keys.clear(); resizeObserver.disconnect(); sceneView = fallback(); });
   const resizeObserver = new ResizeObserver(resize); resizeObserver.observe(view);
   go(currentRoom); resize();
+  // ?at=x,z,yaw,pitch starts you standing somewhere particular (metres, radians)
+  const at = new URLSearchParams(location.search).get('at')?.split(',').map(Number);
+  if (at?.length === 4 && at.every(Number.isFinite)) place({x: at[0], z: at[1], yaw: at[2], pitch: at[3]});
   tint();
 
   const opening = faces.filter(face => face.userData.work.room === currentRoom);

@@ -12,7 +12,9 @@ Used by the 417am Print Room and the Hudson Highlands map room.
 
 ## Controls
 
-WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a work to walk up to it, and click again to inspect it. Click a sheet on the floor to pick it up and inspect it. Space kicks the pile. Tour walks the room piece by piece.
+WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a work to walk up to it, and click again to inspect it. Click a sheet on the floor to pick it up and inspect it. Space kicks the pile. Click a folding map to open it, and again to fold it. Tour walks the room piece by piece.
+
+`?at=x,z,yaw,pitch` in the URL starts you standing there (metres, radians).
 
 ## gallery.json
 
@@ -37,6 +39,9 @@ WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a wor
              "pile": true}],                   also scattered on the floor
   "texts": [{"x", "z", "yaw", "w", "top", "title", "kicker", "paras": ["..."]}],   wall texts
   "floor": [{...work fields...}]               on the floor only: never hung, not in the tour or the seen count
+  "folds": [{"image", "x", "y", "z", "yaw",     a folding map lying on a surface (y = its height, m);
+             "w", "h", "cols", "rows",          w x h opened, in cols x rows panels; click it to open or fold it
+             "cover": {"title", "sub", "accent"}}]   printed on the panel that ends up on top
 }
 ```
 
