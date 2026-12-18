@@ -19,6 +19,7 @@ WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a wor
 ```
 {
   "H": 4.2,                                   wall height, m
+  "ambient": 0.3,                             night mode keeps this much day light (0 = full dark)
   "site": {"name": "...", "url": "..."},      printed on the catalogue (default: 417am)
   "rooms": [{"number": "01", "name": "...", "subtitle": "...",
              "rect": [x1, z1, x2, z2], "entry": [x, z], "door": [x, z],
@@ -32,6 +33,7 @@ WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a wor
              "x", "y", "z", "yaw",             centre and facing
              "local": true,                    images are img/<id>-lo.jpg (≤1024 px) and "image" (sharp)
              "label": false,                   no small label (a wall text covers it)
+             "frame": false,                   a bare printout pinned to the wall, no frame
              "pile": true}],                   also scattered on the floor
   "texts": [{"x", "z", "yaw", "w", "top", "title", "kicker", "paras": ["..."]}],   wall texts
   "floor": [{...work fields...}]               on the floor only: never hung, not in the tour or the seen count
