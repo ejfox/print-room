@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" class="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- @ejfox/print-room page template: copy next to your gallery.json, change the title, header and description -->
+  <meta name="description" content="Every work, in one walkable gallery.">
+  <meta name="theme-color" content="#ffffff">
+  <script>
+    // pick the theme before first paint, so a dark-mode visitor never sees a white flash
+    // same rule as the app: a saved choice, else the system setting or 4:17 in New York
+    var saved = null;
+    try { saved = localStorage.getItem('print-room-night'); } catch (e) { /* storage blocked */ }
+    var late = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/New_York'}).format(new Date()) === '04:17';
+    var dark = saved === '1' || (saved !== '0' && (matchMedia('(prefers-color-scheme: dark)').matches || late));
+    if (dark) {
+      document.documentElement.classList.add('night-mode');
+      document.querySelector('meta[name=theme-color]').content = '#000000';
+    }
+  </script>
+  <title>Print room</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.min.js" crossorigin>
+  <link rel="preload" href="gallery.json" as="fetch" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/ejfox/academic.css@1.0.0/academic.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@ejfox/print-room@0.1/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a href="/">Home</a>
+    <h1>Print room</h1>
+    <button id="night" class="night" type="button" aria-pressed="false">4:17</button>
+  </header>
+  <main class="layout">
+    <aside class="rail" aria-label="Rooms">
+      <p id="intro-text" class="mid"></p>
+      <nav aria-label="Rooms" class="room-list" id="rooms"></nav>
+      <canvas id="map" width="286" height="250" role="img" aria-label="Floor plan"></canvas>
+    </aside>
+    <section class="gallery" aria-label="Gallery">
+      <div class="viewport" id="viewport">
+        <div class="canvas-mount" id="mount"></div>
+        <div class="scene-hud"><span id="room-label"></span></div>
+        <div class="seen-hud" id="seen" title="Seen, in this browser"><span id="seen-note"></span><span id="seen-count"></span></div>
+        <div class="scene-status" id="status" role="status">Loading</div>
+        <button id="reset" type="button" class="reset" aria-label="Reset view" title="Reset view">↺</button>
+        <div class="tour-caption" id="tour-caption" hidden>
+          <span id="tour-stop" class="tour-stop"></span>
+          <div><strong id="tour-title"></strong> <span id="tour-medium"></span></div>
+        </div>
+        <div class="tour-progress" id="tour-progress" hidden aria-hidden="true"><span></span></div>
+        <p class="mobile-help" id="touch-hint">Drag to look · Tap to walk · Pinch to zoom</p>
+      </div>
+      <footer class="controls">
+        <span class="desktop-help mid">WASD walk · Shift run · Space kick · Middle zoom · Click</span>
+        <div class="gallery-actions">
+          <button type="button" id="tour">Next <span aria-hidden="true">→</span></button>
+          <button type="button" id="auto-tour" class="auto-tour" disabled><span aria-hidden="true" id="auto-tour-icon">▶</span> <span id="auto-tour-label">Tour</span></button>
+          <button type="button" id="tour-hold" class="tour-hold" hidden>8 s</button>
+          <button type="button" id="end-tour" class="end-tour" hidden>End</button>
+        </div>
+      </footer>
+    </section>
+  </main>
+  <dialog id="inspect" class="inspect" aria-labelledby="piece-title">
+    <header class="dialog-bar"><div><span id="piece-room" class="mid"></span> <h2 id="piece-title"></h2></div><button type="button" class="close" data-close aria-label="Close">×</button></header>
+    <div id="print-stage" class="print-stage" tabindex="0" aria-label="Print. Plus or minus to zoom, drag to pan."><img id="print" alt="" draggable="false"><span id="print-status" role="status"></span></div>
+    <footer class="print-footer">
+      <div><span id="piece-medium"></span> <span id="piece-size" class="mid"></span></div>
+      <div class="print-tools"><button type="button" id="zoom-out" aria-label="Zoom out">−</button><button type="button" id="zoom-reset" aria-label="Reset zoom">Fit</button><button type="button" id="zoom-in" aria-label="Zoom in">+</button><a id="original">Page</a></div>
+    </footer>
+  </dialog>
+  <div id="catalogue" class="catalogue" aria-hidden="true"></div>
+  <div id="preparing" class="preparing" role="status" hidden></div>
+  <noscript><a href="/">Home</a></noscript>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@ejfox/print-room@0.1/app.js"></script>
+</body>
+</html>

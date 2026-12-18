@@ -1,0 +1,12 @@
+{
+  "name": "@ejfox/print-room",
+  "version": "0.1.0",
+  "description": "A walkable three.js gallery generated from one gallery.json: rooms, framed works at real size, wall texts, a kickable floor of prints you can pick up, tours and a printable catalogue.",
+  "type": "module",
+  "main": "app.js",
+  "files": ["app.js", "pile.js", "style.css", "template.html", "README.md"],
+  "license": "UNLICENSED",
+  "author": "EJ Fox",
+  "repository": {"type": "git", "url": "git+https://github.com/ejfox/print-room.git"},
+  "publishConfig": {"access": "public"}
+}
