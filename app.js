@@ -818,10 +818,15 @@ function buildSpace(T, scene, works) {
     if (work.kind === 'flux') margin = .045;
     const pool = surface(work.width + 1, height + 1.6, wash, 0, .35, -.0125, 0, center);
     pool.renderOrder = -1;
-    surface(work.width * 1.20, height * 1.24, printShade, .014, -.063, -.012, 0, center);
-    box(work.width + margin * 2, height + margin * 2, .047, dark, 0, 0, .028, center);
-    box(work.width + margin, height + margin, .006, edge, 0, 0, .053, center);
-    const screen = surface(work.width, height, new T.MeshBasicMaterial({color: 0xd6d6d4, toneMapped: false}), 0, 0, .058, 0, center);
+    // frame: false hangs a bare printout, pinned flat to the wall: a tight shadow, paper just off the plaster
+    const unframed = work.frame === false;
+    if (unframed) surface(work.width * 1.05, height * 1.04, printShade, .004, -.008, -.012, 0, center);
+    else surface(work.width * 1.20, height * 1.24, printShade, .014, -.063, -.012, 0, center);
+    if (!unframed) {
+      box(work.width + margin * 2, height + margin * 2, .047, dark, 0, 0, .028, center);
+      box(work.width + margin, height + margin, .006, edge, 0, 0, .053, center);
+    }
+    const screen = surface(work.width, height, new T.MeshBasicMaterial({color: 0xd6d6d4, toneMapped: false}), 0, 0, unframed ? -.008 : .058, 0, center);
     screen.userData.work = work; faces.push(screen);
     if (work.local && work.label === false) continue;   // map room: the sheet grid carries one label for all 36
     const words = work.local ? [work.title, work.medium] : [`no. ${work.id}`, String(work.year)];
@@ -1699,7 +1704,9 @@ function walkable(T) {
   let dwell;
   const loader = new T.TextureLoader(); loader.setCrossOrigin('anonymous');
   const ray = new T.Raycaster(), pointer = new T.Vector2();
-  let yaw = 0, pitch = 0, light = Number(night), frame = 0, last = 0, active = false, drag;
+  // gallery.json `ambient` (0..1) keeps some of the day in the room at night; 0 is the full 417 dark
+  const nightLevel = () => Number(night) * (1 - (DATA.ambient ?? 0));
+  let yaw = 0, pitch = 0, light = nightLevel(), frame = 0, last = 0, active = false, drag;
   // hold the middle mouse button to zoom, eased in and out like a spyglass
   const ZOOM = 4;
   let baseFov = 58, zoom = 1, zoomTarget = 1;
@@ -2075,7 +2082,7 @@ function walkable(T) {
     else if (walking()) step(dt);
     const zooming = easeZoom(wall);
     camera.rotation.set(pitch, yaw, 0, 'YXZ'); camera.updateMatrixWorld();
-    const lit = Number(night);
+    const lit = nightLevel();
     if (light !== lit) {
       if (reducedMotion.matches) light = lit;
       else light += Math.sign(lit - light) * Math.min(Math.abs(lit - light), dt * 2.5);
