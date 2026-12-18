@@ -852,8 +852,11 @@ function buildSpace(T, scene, works) {
     const body = `30px ${face}`;
     const paras = note.paras.map(p => wrap(p, body));
     const height = 150 + paras.reduce((sum, lines) => sum + lines.length * 42 + 22, 0);
+    // with gallery.json `ambient` the wall only dims to mid grey at night, and a fade from black
+    // to light grey met it there (unreadable). So the text takes black or near-white, whichever
+    // contrasts more with the wall's current tone (see tint()).
     const material = ink.clone();
-    palette.push({material, day: new T.Color(0x111111), night: new T.Color(0xcfcfcf)});
+    palette.push({material, day: new T.Color(0x111111), night: new T.Color(0xcfcfcf), against: walls.values().next().value});
     material.map = pattern(width, height, c => {
       c.fillStyle = '#ffffff'; c.textBaseline = 'alphabetic';
       c.font = `700 64px ${face}`; c.fillText(note.title, 8, 62);
@@ -2129,6 +2132,8 @@ function walkable(T) {
   }
   function tint() {
     for (const entry of palette) entry.material.color.copy(entry.day).lerp(entry.night, light);
+    // linear luminance .19 is where black and white text have equal contrast (WCAG)
+    for (const entry of palette) if (entry.against) entry.material.color.setHex(entry.against.color.r > .19 ? 0x111111 : 0xe8e8e8);
     scene.background.copy(dayAir).lerp(nightAir, light);
     scene.fog.color.copy(scene.background);
     pile.material.color.copy(paperDay).lerp(paperNight, light);
