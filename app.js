@@ -1807,6 +1807,7 @@ function walkable(T) {
   }
   function go(index) {
     const pose = entryView(rooms[index]);
+    leaveHeld();
     glide = undefined; marker.visible = false;
     velocity.x = 0; velocity.z = 0;
     camera.position.set(pose.x, EYE_HEIGHT, pose.z);
@@ -1995,6 +1996,7 @@ function walkable(T) {
     glideAlong(poses, () => setRoom(index));
   }
   function standAt(pose) {
+    leaveHeld();
     glide = undefined; marker.visible = false;
     velocity.x = 0; velocity.z = 0;
     place(pose);
@@ -2117,9 +2119,8 @@ function walkable(T) {
     foot.x = camera.position.x; foot.z = camera.position.z;
     let folding = false;
     for (const fold of folds) folding = fold.step(wall) || folding;
-    // a tour, a room link or Reset takes you away: the map stays behind
-    if (held?.target && glide) putDown();
-    if (held && glide) held.loose = true;
+    // a tour or a walk to another room takes you away: the map stays behind
+    if (glide) leaveHeld();
     folding = carry(wall) || folding;
     refine();
     renderer.render(scene, camera);
@@ -2145,10 +2146,10 @@ function walkable(T) {
   }
   // ---------- a folding map in your hands ----------
   // Click one and it comes up off its bench to hang in front of you. Drag turns it, the wheel or a pinch brings it
-  // closer, and each click on it opens one more crease (then folds them back, one at a time). Click past it, press
+  // closer, and each click on it opens it a step further (then folds it back, a step at a time). Click past it, press
   // Esc or walk off and it goes back down as it is.
   let held;
-  const holdBox = new T.Box3();
+  const holdBox = new T.Box3(), panelBox = new T.Box3(), holdInverse = new T.Matrix4(), panelMatrix = new T.Matrix4(), holdRay = new T.Ray();
   const holdAt = new T.Vector3(), holdFacing = new T.Quaternion(), holdTurn = new T.Quaternion();
   const AXIS_X = new T.Vector3(1, 0, 0), AXIS_Y = new T.Vector3(0, 1, 0), AXIS_Z = new T.Vector3(0, 0, 1);
   // a fold lies face up; held, its face is toward you with the top of the map up
@@ -2180,7 +2181,7 @@ function walkable(T) {
     if (!holding) return;
     const {fold} = held;
     foldState.textContent = '◆'.repeat(fold.stage()) + '◇'.repeat(fold.stages - fold.stage());
-    foldState.setAttribute('aria-label', `${fold.stage()} of ${fold.stages} creases open`);
+    foldState.setAttribute('aria-label', `${fold.stage()} of ${fold.stages} steps open`);
     foldLess.disabled = fold.stage() === 0;
     foldMore.disabled = fold.stage() === fold.stages;
   }
@@ -2225,6 +2226,23 @@ function walkable(T) {
     if (!held) return;
     held.target = 0;
     showFoldTools(); invalidate();
+  }
+  // going somewhere else (a tour, a room link, Reset): it goes back down and your gaze is your own again
+  function leaveHeld() {
+    if (!held) return;
+    putDown(); held.loose = true;
+  }
+  // a near miss (a crease seen edge on, a hair past the paper) still counts as a click on it:
+  // the aimed ray against the paper's own box, 3 cm proud all round
+  function nearHeld() {
+    const {root, meshes} = held.fold;
+    holdInverse.copy(root.matrixWorld).invert();
+    holdBox.makeEmpty();
+    for (const mesh of meshes) {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      holdBox.union(panelBox.copy(mesh.geometry.boundingBox).applyMatrix4(panelMatrix.multiplyMatrices(holdInverse, mesh.matrixWorld)));
+    }
+    return holdRay.copy(ray.ray).applyMatrix4(holdInverse).intersectsBox(holdBox.expandByScalar(.03));
   }
   // how far in front of you it hangs: far enough to see all of what's open, nearer as you zoom
   function holdDistance() {
@@ -2376,9 +2394,7 @@ function walkable(T) {
     // once it's all the way open; a click past it puts it down
     const fold = foldAt(event);
     if (held?.target) {
-      // a near miss (a crease seen edge on, a hair past the paper) still counts as on it
-      holdBox.setFromObject(held.fold.root).expandByScalar(.03);
-      if (fold !== held.fold && !ray.ray.intersectsBox(holdBox)) { putDown(); return; }
+      if (fold !== held.fold && !nearHeld()) { putDown(); return; }
       if (!held.fold.turn(held.way)) { held.way = -held.way; held.fold.turn(held.way); }
       showFoldTools(); invalidate();
       return;

@@ -1,4 +1,4 @@
-// A folding map lying flat. It opens accordion-style, one crease at a time, rows first and then columns,
+// A folding map lying flat. It opens a step at a time, each step showing more map, rows first and then columns,
 // the way you'd open a real one, and folds back the same way.
 // The front is the map, cut into cols x rows panels; the backs are plain paper, and the one back that ends
 // up on top of the folded packet carries a printed cover.
@@ -56,6 +56,12 @@ export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3
   // one stage per crease: the rows open first, one at a time, then the columns. The stage counts open creases,
   // so 0 is the folded packet and `stages` is the whole sheet.
   const stages = rows - 1 + cols - 1;
+  // A step stops only where new map has come into view. Opening an even row crease leaves the next row lying
+  // over the one it uncovered, and opening the first column crease leaves the roll lying on the second column:
+  // those run straight on to the next crease.
+  const stops = [0];
+  for (let k = 1; k < rows; k++) if (k % 2 || k === rows - 1) stops.push(k);
+  for (let j = 1; j < cols; j++) if (j > 1 || cols === 2) stops.push(rows - 1 + j);
   let open = 0, target = 0;
   const ease = x => x * x * (3 - 2 * x);
   const opened = (u, n) => ease(Math.min(1, Math.max(0, u - n)));
@@ -129,16 +135,16 @@ export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3
   return {
     root,
     meshes: panels.flatMap(panel => [panel.face, panel.back]),
-    stages,
-    stage: () => target,
-    // open one more crease (by = 1) or fold one back (by = -1); false at either end
+    stages: stops.length - 1,
+    stage: () => stops.indexOf(target),
+    // open it one step further (by = 1) or fold one back (by = -1); false at either end
     turn(by) {
-      const next = Math.min(stages, Math.max(0, target + by));
-      if (next === target) return false;
+      const next = stops[stops.indexOf(target) + by];
+      if (next === undefined) return false;
       target = next;
       return true;
     },
-    // how far along it is right now (0..stages), and the longest side of what's showing (m)
+    // how many creases are open right now (fractional while it moves), and the longest side of what's showing (m)
     opened: () => open,
     span() {
       const i = Math.min(stages - 1, Math.floor(open));
