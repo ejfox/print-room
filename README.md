@@ -12,7 +12,7 @@ Used by the 417am Print Room and the Hudson Highlands map room.
 
 ## Controls
 
-WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a work to walk up to it, and click again to inspect it. Click a sheet on the floor to pick it up and inspect it. Space kicks the pile. Click a folding map to open it, and again to fold it. Tour walks the room piece by piece.
+WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a work to walk up to it, and click again to inspect it. Click a sheet on the floor to pick it up and inspect it. Space kicks the pile. Click a folding map to pick it up: each click on it opens one more crease (and folds them back once it's all open), drag turns it, the wheel or a pinch zooms on the spot under the cursor, the arrow keys or the Fold and Unfold buttons step either way, and Esc, a click past it or walking off puts it down as it is. Tour walks the room piece by piece.
 
 `?at=x,z,yaw,pitch` in the URL starts you standing there (metres, radians).
 
@@ -40,7 +40,7 @@ WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a wor
   "texts": [{"x", "z", "yaw", "w", "top", "title", "kicker", "paras": ["..."]}],   wall texts
   "floor": [{...work fields...}]               on the floor only: never hung, not in the tour or the seen count
   "folds": [{"image", "x", "y", "z", "yaw",     a folding map lying on a surface (y = its height, m);
-             "w", "h", "cols", "rows",          w x h opened, in cols x rows panels; click it to open or fold it
+             "w", "h", "cols", "rows",          w x h opened, in cols x rows panels; click it to pick it up and unfold it
              "cover": {"title", "sub", "accent"}}]   printed on the panel that ends up on top
 }
 ```

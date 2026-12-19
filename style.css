@@ -48,6 +48,11 @@ button:disabled{cursor:default;color:var(--mid)}
 .viewport:has(.scene-status[hidden]) .scene-status{display:none}
 .tour-caption{bottom:12px;left:12px;max-width:calc(100% - 24px);display:flex;gap:10px;padding:3px 7px;pointer-events:none}
 .tour-stop,#tour-medium{color:var(--mid)}
+.fold-tools{position:absolute;z-index:1;bottom:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:3px 9px;white-space:nowrap;background:var(--bg);color:var(--fg);border:1px solid var(--fg)}
+.fold-tools[hidden]{display:none}
+.fold-tools button{padding:0 3px}
+.fold-tools button:disabled{color:var(--mid);cursor:default}
+.night-mode .fold-tools{border-color:#5a5a5a}
 #tour-title{font-weight:400}
 .tour-progress{position:absolute;z-index:1;inset:auto 0 0;height:2px;pointer-events:none}
 .tour-progress span{display:block;height:100%;background:var(--fg);transform:scaleX(0);transform-origin:left}

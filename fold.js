@@ -1,5 +1,5 @@
-// A folding map lying flat: click it and it unfolds, accordion-style, rows first and then columns,
-// the way you'd open a real one; click again and it folds back down to one panel.
+// A folding map lying flat. It opens accordion-style, one crease at a time, rows first and then columns,
+// the way you'd open a real one, and folds back the same way.
 // The front is the map, cut into cols x rows panels; the backs are plain paper, and the one back that ends
 // up on top of the folded packet carries a printed cover.
 
@@ -25,11 +25,15 @@ export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3
   let parentRow = inner;
   for (let r = 0; r < rows; r++) {
     const [rowPivot, row] = r ? hinge(parentRow, new T.Vector3(0, 0, ph), (r % 2 ? 1 : -1) * LAYER * cols * 2) : [inner, inner];
-    if (r) rowHinges.push({group: rowPivot, up: r % 2});
+    if (r) rowHinges.push({group: rowPivot, up: r % 2, n: r - 1});
     let parentCol = row;
     for (let c = 0; c < cols; c++) {
-      const [colPivot, col] = c ? hinge(parentCol, new T.Vector3(pw, 0, 0), (c % 2 ? 1 : -1) * LAYER) : [parentCol, parentCol];
-      if (c) colHinges.push({group: colPivot, up: c % 2});
+      // columns: the far ones roll up onto each other and the roll tucks under the first column. That leaves map
+      // on one side of each row's packet (a row that opens shows map) and bare paper on the other (the cover's side).
+      let lift = -LAYER;
+      if (c > 1) lift = LAYER * (cols - c);
+      const [colPivot, col] = c ? hinge(parentCol, new T.Vector3(pw, 0, 0), lift) : [parentCol, parentCol];
+      if (c) colHinges.push({group: colPivot, up: c > 1, n: rows - 1 + c - 1});
       const geometry = new T.PlaneGeometry(pw, ph);
       // this panel's slice of the map: image top at z = 0
       const uv = geometry.attributes.uv;
@@ -49,25 +53,41 @@ export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3
     parentRow = row;
   }
 
-  let open = 0, target = 0;   // 0 folded, 1 open
+  // one stage per crease: the rows open first, one at a time, then the columns. The stage counts open creases,
+  // so 0 is the folded packet and `stages` is the whole sheet.
+  const stages = rows - 1 + cols - 1;
+  let open = 0, target = 0;
   const ease = x => x * x * (3 - 2 * x);
+  const opened = (u, n) => ease(Math.min(1, Math.max(0, u - n)));
+  let rest;
   function pose(u) {
-    const rowOpen = ease(Math.min(1, u * 2)), colOpen = ease(Math.max(0, u * 2 - 1));
-    const tr = Math.PI * (1 - rowOpen), tc = Math.PI * (1 - colOpen);
-    // -x rotation lifts a row's far edge, +z rotation lifts a column's: folds alternate, accordion style
-    for (const {group, up} of rowHinges) group.rotation.x = up ? -tr : tr;
-    for (const {group, up} of colHinges) group.rotation.z = up ? tc : -tc;
-    // keep whatever is showing centred and resting on the surface: the packet folded, the sheet open
-    if (rest) inner.position.lerpVectors(rest[0], rest[1], u);
+    // -x rotation lifts a row's far edge, +z rotation lifts a column's: folds alternate, accordion style.
+    // A column's crease runs through every row, so all its hinges turn together.
+    for (const {group, up, n} of rowHinges) {
+      const turn = Math.PI * (1 - opened(u, n));
+      group.rotation.x = turn;
+      if (up) group.rotation.x = -turn;
+    }
+    for (const {group, up, n} of colHinges) {
+      const turn = Math.PI * (1 - opened(u, n));
+      group.rotation.z = -turn;
+      if (up) group.rotation.z = turn;
+    }
+    // keep whatever is showing centred on the root and resting on its surface, stage by stage
+    if (rest) {
+      const i = Math.min(stages - 1, Math.floor(u));
+      inner.position.lerpVectors(rest[i].at, rest[i + 1].at, ease(u - i));
+    }
     root.updateMatrixWorld(true);
   }
-  let rest;
-  const box = new T.Box3(), mid = new T.Vector3();
-  rest = [0, 1].map(u => {
-    inner.position.set(0, 0, 0); pose(u);
-    box.setFromObject(inner).getCenter(mid);
-    return new T.Vector3(-mid.x, -box.min.y + .0005, -mid.z);
-  });
+  const box = new T.Box3(), mid = new T.Vector3(), extent = new T.Vector3();
+  const measured = [];
+  for (let stage = 0; stage <= stages; stage++) {
+    inner.position.set(0, 0, 0); pose(stage);
+    box.setFromObject(inner).getCenter(mid); box.getSize(extent);
+    measured.push({at: new T.Vector3(-mid.x, -box.min.y + .0005, -mid.z), span: Math.max(extent.x, extent.z)});
+  }
+  rest = measured;
 
   // the cover goes on whichever back ends up on top when folded
   pose(0);
@@ -109,12 +129,25 @@ export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3
   return {
     root,
     meshes: panels.flatMap(panel => [panel.face, panel.back]),
-    toggle() { target = target ? 0 : 1; },
-    isOpen: () => target === 1,
+    stages,
+    stage: () => target,
+    // open one more crease (by = 1) or fold one back (by = -1); false at either end
+    turn(by) {
+      const next = Math.min(stages, Math.max(0, target + by));
+      if (next === target) return false;
+      target = next;
+      return true;
+    },
+    // how far along it is right now (0..stages), and the longest side of what's showing (m)
+    opened: () => open,
+    span() {
+      const i = Math.min(stages - 1, Math.floor(open));
+      return rest[i].span + (rest[i + 1].span - rest[i].span) * ease(open - i);
+    },
     // returns true while it's still moving
     step(dt) {
       if (open === target) return false;
-      open += Math.sign(target - open) * Math.min(Math.abs(target - open), dt / 2.4);
+      open += Math.sign(target - open) * Math.min(Math.abs(target - open), dt / .75);
       pose(open);
       return open !== target;
     },

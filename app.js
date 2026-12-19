@@ -2117,6 +2117,10 @@ function walkable(T) {
     foot.x = camera.position.x; foot.z = camera.position.z;
     let folding = false;
     for (const fold of folds) folding = fold.step(wall) || folding;
+    // a tour, a room link or Reset takes you away: the map stays behind
+    if (held?.target && glide) putDown();
+    if (held && glide) held.loose = true;
+    folding = carry(wall) || folding;
     refine();
     renderer.render(scene, camera);
     drawMap(camera.position, yaw);
@@ -2139,6 +2143,149 @@ function walkable(T) {
     pile.material.color.copy(paperDay).lerp(paperNight, light);
     marker.material.color.copy(markerDay).lerp(markerNight, light);
   }
+  // ---------- a folding map in your hands ----------
+  // Click one and it comes up off its bench to hang in front of you. Drag turns it, the wheel or a pinch brings it
+  // closer, and each click on it opens one more crease (then folds them back, one at a time). Click past it, press
+  // Esc or walk off and it goes back down as it is.
+  let held;
+  const holdBox = new T.Box3();
+  const holdAt = new T.Vector3(), holdFacing = new T.Quaternion(), holdTurn = new T.Quaternion();
+  const AXIS_X = new T.Vector3(1, 0, 0), AXIS_Y = new T.Vector3(0, 1, 0), AXIS_Z = new T.Vector3(0, 0, 1);
+  // a fold lies face up; held, its face is toward you with the top of the map up
+  const FACING = new T.Quaternion().setFromAxisAngle(AXIS_X, Math.PI / 2);
+  const foldTools = document.createElement('div');
+  foldTools.className = 'fold-tools'; foldTools.hidden = true;
+  const foldButton = (label, act) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = label;
+    button.addEventListener('click', act);
+    foldTools.append(button);
+    return button;
+  };
+  const foldLess = foldButton('Fold', () => creaseHeld(-1));
+  const foldState = document.createElement('span');
+  foldState.setAttribute('role', 'status'); foldTools.append(foldState);
+  const foldMore = foldButton('Unfold', () => creaseHeld(1));
+  foldButton('Put down', () => putDown());
+  view.append(foldTools);
+  const helpLine = document.querySelector('.desktop-help');
+  const helpWalking = helpLine?.textContent;
+  function showFoldTools() {
+    const holding = Boolean(held?.target);
+    foldTools.hidden = !holding;
+    if (helpLine) {
+      helpLine.textContent = helpWalking;
+      if (holding) helpLine.textContent = 'Click unfold · Drag turn · Scroll zoom · Esc put down';
+    }
+    if (!holding) return;
+    const {fold} = held;
+    foldState.textContent = '◆'.repeat(fold.stage()) + '◇'.repeat(fold.stages - fold.stage());
+    foldState.setAttribute('aria-label', `${fold.stage()} of ${fold.stages} creases open`);
+    foldLess.disabled = fold.stage() === 0;
+    foldMore.disabled = fold.stage() === fold.stages;
+  }
+  function creaseHeld(by) {
+    if (!held?.target) return;
+    if (held.fold.turn(by)) held.way = by;
+    showFoldTools(); invalidate();
+  }
+  function foldAt(event) {
+    if (!folds.length) return;
+    aim(event);
+    const hit = ray.intersectObjects(folds.flatMap(fold => fold.meshes), false)[0];
+    if (hit && hit.distance < 6) return hit.object.userData.fold;
+  }
+  function pickUp(fold) {
+    stopTour();
+    if (held) {
+      // caught on its way back down
+      if (held.fold === fold) { held.target = 1; showFoldTools(); invalidate(); }
+      return;
+    }
+    const lift = () => {
+      const home = {at: fold.root.position.clone(), turn: fold.root.quaternion.clone()};
+      // it comes up leaning back a little, the way you'd hold it
+      held = {fold, home, lift: 0, target: 1, way: 1, zoom: 1, panX: 0, panY: 0, pitchFrom: pitch, spin: new T.Quaternion().setFromAxisAngle(AXIS_X, -.3)};
+      showFoldTools(); invalidate();
+    };
+    const spot = fold.root.position, p = camera.position;
+    const dx = p.x - spot.x, dz = p.z - spot.z;
+    const away = Math.hypot(dx, dz) || 1;
+    if (away < 1.9) { lift(); return; }
+    // walk up to it first: the nearest place to stand on your side of it
+    for (let s = 1.1; s < 2.6; s += .2) {
+      const x = spot.x + dx / away * s, z = spot.z + dz / away * s;
+      if (!canStand(x, z)) continue;
+      glideAlong([viewFrom(x, z, [spot.x, spot.y, spot.z])], lift);
+      return;
+    }
+    lift();
+  }
+  function putDown() {
+    if (!held) return;
+    held.target = 0;
+    showFoldTools(); invalidate();
+  }
+  // how far in front of you it hangs: far enough to see all of what's open, nearer as you zoom
+  function holdDistance() {
+    const fit = held.fold.span() * .62 / (Math.tan(baseFov * Math.PI / 360) * Math.min(1, camera.aspect));
+    return Math.max(.14, fit / held.zoom);
+  }
+  function turnHeld(dx, dy) {
+    held.spin.premultiply(holdTurn.setFromAxisAngle(AXIS_X, dy * .008)).premultiply(holdTurn.setFromAxisAngle(AXIS_Y, dx * .008));
+    invalidate();
+  }
+  // zoom on the point under the cursor (or between your fingers), not on the middle of the map
+  function zoomHeld(at, factor) {
+    const before = holdDistance();
+    held.zoom = T.MathUtils.clamp(held.zoom * factor, .6, 8);
+    const closer = holdDistance() - before;
+    aim(at);
+    const half = Math.tan(camera.fov * Math.PI / 360);
+    held.panX += pointer.x * half * camera.aspect * closer;
+    held.panY += pointer.y * half * closer;
+    invalidate();
+  }
+  function carry(wall) {
+    if (!held) return false;
+    const {fold, home} = held;
+    const moving = held.lift !== held.target;
+    held.lift += Math.sign(held.target - held.lift) * Math.min(Math.abs(held.target - held.lift), wall / .55);
+    if (reducedMotion.matches) held.lift = held.target;
+    const k = held.lift * held.lift * (3 - 2 * held.lift);
+    // your gaze levels as it comes up, and follows it back down unless you've looked away
+    if (!held.loose) {
+      pitch = held.pitchFrom + (-.1 - held.pitchFrom) * k;
+      camera.rotation.set(pitch, yaw, 0, 'YXZ'); camera.updateMatrixWorld();
+    }
+    const reach = fold.span() / 2;
+    held.panX = T.MathUtils.clamp(held.panX, -reach, reach);
+    held.panY = T.MathUtils.clamp(held.panY, -reach, reach);
+    holdAt.set(held.panX, held.panY, -holdDistance()).applyMatrix4(camera.matrixWorld);
+    // the cover reads across the packet, so the packet starts a quarter turn round and straightens as the first crease opens
+    const first = Math.min(1, fold.opened());
+    const quarter = Math.PI / 2 * (1 - first * first * (3 - 2 * first));
+    holdFacing.copy(camera.quaternion).multiply(held.spin).multiply(holdTurn.setFromAxisAngle(AXIS_Z, quarter)).multiply(FACING);
+    fold.root.position.lerpVectors(home.at, holdAt, k);
+    fold.root.quaternion.slerpQuaternions(home.turn, holdFacing, k);
+    fold.root.updateMatrixWorld(true);
+    if (!held.lift && !held.target) held = undefined;
+    return moving;
+  }
+  addEventListener('keydown', event => {
+    if (!held?.target || printDialog.open || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.code === 'Escape') { event.preventDefault(); putDown(); return; }
+    if (event.code === 'ArrowRight' || event.code === 'ArrowLeft') {
+      event.preventDefault(); event.stopImmediatePropagation();
+      let by = 1;
+      if (event.code === 'ArrowLeft') by = -1;
+      creaseHeld(by);
+      return;
+    }
+    // walking off puts it down
+    if (moveKeys.has(event.code)) putDown();
+  }, true);
+
   function zoomTo(target) {
     if (zoomTarget === target) return;
     if (target > 1) track('print-room-zoom', {});
@@ -2172,7 +2319,7 @@ function walkable(T) {
     touches.delete(event.pointerId);
     if (pinch && touches.size < 2) { pinch = undefined; zoomTo(1); }
     // a third finger came and went: measure from the pair that's left, no jump
-    else if (pinch) pinch = {spread: spread(), zoom};
+    else if (pinch) pinch = {spread: spread(), zoom, held: held?.zoom};
   }
   canvas.addEventListener('pointerdown', event => {
     $('touch-hint').classList.add('gone');
@@ -2181,12 +2328,18 @@ function walkable(T) {
     if (touches.size !== 2) return;
     // a second finger turns the gesture into a pinch: no look, no tap
     drag = undefined; canvas.classList.remove('dragging');
-    pinch = {spread: spread(), zoom};
+    pinch = {spread: spread(), zoom, held: held?.zoom};
   }, true);
   canvas.addEventListener('pointermove', event => {
     if (!touches.has(event.pointerId)) return;
     touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
     if (!pinch) return;
+    if (held?.target && pinch.held) {
+      const [a, b] = [...touches.values()];
+      zoomHeld({clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2}, pinch.held * spread() / pinch.spread / held.zoom);
+      event.stopImmediatePropagation();
+      return;
+    }
     zoom = T.MathUtils.clamp(pinch.zoom * spread() / pinch.spread, 1, ZOOM);
     zoomTarget = zoom; applyZoom(); invalidate();
     event.stopImmediatePropagation();
@@ -2201,11 +2354,17 @@ function walkable(T) {
     drag = {x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, id: event.pointerId, moved: false};
   });
   canvas.addEventListener('pointermove', event => {
-    if (!drag) { canvas.classList.toggle('over-print', Boolean(pick(event))); return; }
+    if (!drag) { canvas.classList.toggle('over-print', Boolean(foldAt(event) ?? pick(event))); return; }
     if (drag.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 4) drag.moved = true;
     if (!drag.moved) return;
     canvas.classList.add('dragging');
+    if (held?.target) {
+      turnHeld(event.clientX - drag.x, event.clientY - drag.y);
+      drag.x = event.clientX; drag.y = event.clientY;
+      return;
+    }
+    if (held) held.loose = true;
     // looking slows down as you zoom, so the view stays steady under the mouse
     yaw -= (event.clientX - drag.x) * .0035 / zoom;
     pitch = T.MathUtils.clamp(pitch - (event.clientY - drag.y) * .0035 / zoom, -1.05, 1.05);
@@ -2213,12 +2372,18 @@ function walkable(T) {
   });
   canvas.addEventListener('pointerup', event => {
     if (!drag || drag.id !== event.pointerId || drag.moved) return;
-    // a folding map within reach: open it, or fold it back up
-    if (folds.length) {
-      aim(event);
-      const hit = ray.intersectObjects(folds.flatMap(fold => fold.meshes), false)[0];
-      if (hit && hit.distance < 6) { hit.object.userData.fold.toggle(); invalidate(); return; }
+    // a folding map within reach: pick it up; in your hands, a click opens the next crease, or folds one back
+    // once it's all the way open; a click past it puts it down
+    const fold = foldAt(event);
+    if (held?.target) {
+      // a near miss (a crease seen edge on, a hair past the paper) still counts as on it
+      holdBox.setFromObject(held.fold.root).expandByScalar(.03);
+      if (fold !== held.fold && !ray.ray.intersectsBox(holdBox)) { putDown(); return; }
+      if (!held.fold.turn(held.way)) { held.way = -held.way; held.fold.turn(held.way); }
+      showFoldTools(); invalidate();
+      return;
     }
+    if (fold) { pickUp(fold); return; }
     const printFace = pick(event);
     if (printFace) { approach(printFace.userData.work, printFace); return; }
     // a sheet of paper within reach: punt it
@@ -2242,6 +2407,14 @@ function walkable(T) {
     event.preventDefault();
     stopTour();
     glide = undefined; marker.visible = false;
+    if (held?.target) {
+      // a trackpad pinch arrives as a ctrl-wheel with small steps
+      let notch = event.deltaY;
+      if (event.deltaMode === 1) notch *= 16;
+      if (event.ctrlKey) notch *= 4;
+      zoomHeld(event, Math.exp(-notch * .0025));
+      return;
+    }
     let amount = -event.deltaY * .012;
     if (event.deltaMode === 1) amount *= 16;
     amount = Math.max(-.7, Math.min(.7, amount));
