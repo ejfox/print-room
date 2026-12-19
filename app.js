@@ -873,7 +873,12 @@ function buildSpace(T, scene, works) {
   const folds = (DATA.folds ?? []).map(spec => {
     const texture = new T.TextureLoader().load(spec.image, () => invalidateSoon());
     texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 8;
-    const fold = makeFoldMap(T, {...spec, texture});
+    let backTexture;
+    if (spec.back) {
+      backTexture = new T.TextureLoader().load(spec.back, () => invalidateSoon());
+      backTexture.colorSpace = T.SRGBColorSpace; backTexture.anisotropy = 8;
+    }
+    const fold = makeFoldMap(T, {...spec, texture, backTexture});
     fold.root.position.set(spec.x, spec.y, spec.z); fold.root.rotation.y = spec.yaw ?? 0;
     scene.add(fold.root);
     for (const mesh of fold.meshes) mesh.userData.fold = fold;
@@ -2195,6 +2200,8 @@ function walkable(T) {
     aim(event);
     const hit = ray.intersectObjects(folds.flatMap(fold => fold.meshes), false)[0];
     if (hit && hit.distance < 6) return hit.object.userData.fold;
+    // a ray dead on a crease slips between the panels: a near miss still counts
+    if (!hit) return folds.find(nearPaper);
   }
   function pickUp(fold) {
     stopTour();
@@ -2233,21 +2240,23 @@ function walkable(T) {
     putDown(); held.loose = true;
   }
   // a near miss (a crease seen edge on, a hair past the paper) still counts as a click on it:
-  // the aimed ray against the paper's own box, 3 cm proud all round
-  function nearHeld() {
-    const {root, meshes} = held.fold;
+  // the aimed ray against the paper's own box, 3 cm proud all round, within reach
+  function nearPaper(fold) {
+    const {root, meshes} = fold;
     holdInverse.copy(root.matrixWorld).invert();
     holdBox.makeEmpty();
     for (const mesh of meshes) {
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       holdBox.union(panelBox.copy(mesh.geometry.boundingBox).applyMatrix4(panelMatrix.multiplyMatrices(holdInverse, mesh.matrixWorld)));
     }
-    return holdRay.copy(ray.ray).applyMatrix4(holdInverse).intersectsBox(holdBox.expandByScalar(.03));
+    if (!holdRay.copy(ray.ray).applyMatrix4(holdInverse).intersectBox(holdBox.expandByScalar(.03), holdAt)) return false;
+    return holdAt.applyMatrix4(root.matrixWorld).distanceTo(ray.ray.origin) < 6;
   }
   // how far in front of you it hangs: far enough to see all of what's open, nearer as you zoom
   function holdDistance() {
     const fit = held.fold.span() * .62 / (Math.tan(baseFov * Math.PI / 360) * Math.min(1, camera.aspect));
-    return Math.max(.14, fit / held.zoom);
+    // never so near that a sheet held at a lean pokes through your face
+    return Math.max(.14, held.fold.span() / 4, fit / held.zoom);
   }
   function turnHeld(dx, dy) {
     held.spin.premultiply(holdTurn.setFromAxisAngle(AXIS_X, dy * .008)).premultiply(holdTurn.setFromAxisAngle(AXIS_Y, dx * .008));
@@ -2282,7 +2291,8 @@ function walkable(T) {
     holdAt.set(held.panX, held.panY, -holdDistance()).applyMatrix4(camera.matrixWorld);
     // the cover reads across the packet, so the packet starts a quarter turn round and straightens as the first crease opens
     const first = Math.min(1, fold.opened());
-    const quarter = Math.PI / 2 * (1 - first * first * (3 - 2 * first));
+    let quarter = 0;
+    if (fold.sideways) quarter = Math.PI / 2 * (1 - first * first * (3 - 2 * first));
     holdFacing.copy(camera.quaternion).multiply(held.spin).multiply(holdTurn.setFromAxisAngle(AXIS_Z, quarter)).multiply(FACING);
     fold.root.position.lerpVectors(home.at, holdAt, k);
     fold.root.quaternion.slerpQuaternions(home.turn, holdFacing, k);
@@ -2394,7 +2404,7 @@ function walkable(T) {
     // once it's all the way open; a click past it puts it down
     const fold = foldAt(event);
     if (held?.target) {
-      if (fold !== held.fold && !nearHeld()) { putDown(); return; }
+      if (fold !== held.fold) { putDown(); return; }
       if (!held.fold.turn(held.way)) { held.way = -held.way; held.fold.turn(held.way); }
       showFoldTools(); invalidate();
       return;

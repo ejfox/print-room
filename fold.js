@@ -5,13 +5,15 @@
 
 const LAYER = .0006;   // paper thickness as drawn: enough to keep stacked panels from z-fighting
 
-export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3ef}) {
+export function makeFoldMap(T, {texture, backTexture, w, h, cols, rows, cover, paper = 0xf4f3ef}) {
   const pw = w / cols, ph = h / rows;
   const root = new T.Group();
   const inner = new T.Group();   // pose() keeps it centred on root
   root.add(inner);
   const front = new T.MeshBasicMaterial({map: texture, toneMapped: false});
-  const blank = new T.MeshBasicMaterial({color: paper, toneMapped: false, side: T.BackSide});
+  // the other side of the paper: bare, or printed with its own image (as you'd read it with the sheet turned over)
+  let blank = new T.MeshBasicMaterial({color: paper, toneMapped: false, side: T.BackSide});
+  if (backTexture) blank = new T.MeshBasicMaterial({map: backTexture, toneMapped: false, side: T.BackSide});
   const rowHinges = [], colHinges = [], panels = [];
 
   // a hinge pivots half a layer above (or below) its crease, so a panel folded flat lands one layer up
@@ -43,7 +45,12 @@ export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3
       const face = new T.Mesh(geometry, front);
       face.rotation.x = -Math.PI / 2;
       face.position.set(pw / 2, 0, ph / 2);   // front and back share the plane: each draws from its own side only
-      const back = new T.Mesh(geometry, blank);
+      // turned over, left and right swap: this panel's back is the mirror-image slice of the back's image
+      const behind = new T.PlaneGeometry(pw, ph), buv = behind.attributes.uv;
+      for (let i = 0; i < buv.count; i++) {
+        buv.setXY(i, 1 - (c + buv.getX(i)) / cols, 1 - (r + 1 - buv.getY(i)) / rows);
+      }
+      const back = new T.Mesh(behind, blank);
       back.rotation.x = -Math.PI / 2;
       back.position.set(pw / 2, 0, ph / 2);
       col.add(face, back);
@@ -134,6 +141,8 @@ export function makeFoldMap(T, {texture, w, h, cols, rows, cover, paper = 0xf4f3
 
   return {
     root,
+    // a generated cover reads across the packet, a quarter turn off the sheet; a cover printed on the back does not
+    sideways: Boolean(top && cover),
     meshes: panels.flatMap(panel => [panel.face, panel.back]),
     stages: stops.length - 1,
     stage: () => stops.indexOf(target),

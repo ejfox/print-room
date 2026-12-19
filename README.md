@@ -41,7 +41,8 @@ WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a wor
   "floor": [{...work fields...}]               on the floor only: never hung, not in the tour or the seen count
   "folds": [{"image", "x", "y", "z", "yaw",     a folding map lying on a surface (y = its height, m);
              "w", "h", "cols", "rows",          w x h opened, in cols x rows panels; click it to pick it up and unfold it
-             "cover": {"title", "sub", "accent"}}]   printed on the panel that ends up on top
+             "back",                            optional image for the other side of the paper, as read with the sheet turned over
+             "cover": {"title", "sub", "accent"}}]   optional: a generated cover on the panel that ends up on top (a `back` can print its own)
 }
 ```
 
