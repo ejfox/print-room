@@ -813,14 +813,46 @@ function buildSpace(T, scene, works) {
     }
   }
 
+  // prints hung as a set share one pool: the light is additive, so a pool each burned a tight grid out to white
+  const HUNG_AS_SET = .2;
+  const hangs = [];
+  for (const work of works) {
+    const cos = Math.cos(work.yaw), sin = Math.sin(work.yaw);
+    const along = work.x * cos - work.z * sin, depth = work.x * sin + work.z * cos;
+    let hang = {
+      room: work.room, yaw: work.yaw, depth,
+      left: along - work.width / 2, right: along + work.width / 2,
+      low: work.y - work.dh / 2, high: work.y + work.dh / 2,
+    };
+    for (let i = hangs.length - 1; i >= 0; i -= 1) {
+      const other = hangs[i];
+      if (other.room !== hang.room || Math.abs(other.yaw - hang.yaw) > .01 || Math.abs(other.depth - hang.depth) > .1) continue;
+      if (Math.max(other.left, hang.left) - Math.min(other.right, hang.right) > HUNG_AS_SET) continue;
+      if (Math.max(other.low, hang.low) - Math.min(other.high, hang.high) > HUNG_AS_SET) continue;
+      hang = {
+        ...hang,
+        left: Math.min(other.left, hang.left), right: Math.max(other.right, hang.right),
+        low: Math.min(other.low, hang.low), high: Math.max(other.high, hang.high),
+      };
+      hangs.splice(i, 1);
+      i = hangs.length;   // it grew, so look at the rest again
+    }
+    hangs.push(hang);
+  }
+  for (const hang of hangs) {
+    const along = (hang.left + hang.right) / 2, depth = hang.depth - .0125;
+    const cos = Math.cos(hang.yaw), sin = Math.sin(hang.yaw);
+    const pool = surface(hang.right - hang.left + 1, hang.high - hang.low + 1.6, wash,
+      along * cos + depth * sin, (hang.low + hang.high) / 2 + .35, depth * cos - along * sin, hang.yaw, roomGroups[hang.room]);
+    pool.renderOrder = -1;
+  }
+
   for (const work of works) {
     const parent = roomGroups[work.room];
     const center = new T.Group(); center.position.set(work.x, work.y, work.z); center.rotation.y = work.yaw; parent.add(center);
     const height = work.dh;
     let margin = .053;
     if (work.kind === 'flux') margin = .045;
-    const pool = surface(work.width + 1, height + 1.6, wash, 0, .35, -.0125, 0, center);
-    pool.renderOrder = -1;
     // frame: false hangs a bare printout, pinned flat to the wall: a tight shadow, paper just off the plaster
     const unframed = work.frame === false;
     if (unframed) surface(work.width * 1.05, height * 1.04, printShade, .004, -.008, -.012, 0, center);
