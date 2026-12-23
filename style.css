@@ -73,8 +73,16 @@ dialog::backdrop{background:#ffffffe6}
 .dialog-bar,.print-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px}
 .dialog-bar h2{display:inline}
 .close{width:27px;height:27px;border:1px solid var(--fg);line-height:1}
-.inspect{width:min(1100px,100% - 24px)}
-.print-stage{height:min(60svh,700px);background:#f2f2f2;position:relative;overflow:hidden;display:grid;place-items:center;touch-action:none;cursor:grab;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+/* a work, opened: the whole window, with everything else in one slim bar on top */
+.inspect{width:100%;max-width:100%;height:100%;max-height:100%;margin:0;padding:0;border:0}
+.inspect[open]{display:grid;grid-template:auto minmax(0,1fr)/auto minmax(0,1fr) auto auto;align-items:center;column-gap:14px}
+.inspect .dialog-bar,.inspect .print-footer{display:contents}
+.inspect .dialog-bar>div{grid-area:1/1;padding:8px 0 8px 14px}
+.inspect .print-footer>div:first-child{grid-area:1/2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inspect .print-tools{grid-area:1/3}
+.inspect .close{grid-area:1/4;margin-right:14px}
+.inspect .print-stage{grid-area:2/1/3/-1;align-self:stretch;border-bottom:0}
+.print-stage{background:#f2f2f2;position:relative;overflow:hidden;display:grid;place-items:center;touch-action:none;cursor:grab;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
 .print-stage img{position:absolute;left:50%;top:50%;max-width:none;max-height:none;user-select:none}
 .print-stage img.dither{image-rendering:pixelated}
 #print-status{color:var(--mid);z-index:1;pointer-events:none}
@@ -124,7 +132,9 @@ body,.topbar,.rail,.controls,.room,.room-list,dialog{transition:background-color
   .tour-caption{left:10px;bottom:10px}
   .print-stage{height:46svh}
   .inspect{width:100%;max-width:100%;max-height:100%;height:100%;margin:0;border:0;flex-direction:column}
-  .inspect[open]{display:flex}
+  .inspect[open]{display:flex;align-items:stretch}
+  .inspect .dialog-bar,.inspect .print-footer{display:flex}
+  .inspect .dialog-bar>div,.inspect .close{padding:0;margin:0}
   .inspect .print-stage{flex:1;height:auto;min-height:0}
   .dialog-bar{padding-top:calc(10px + env(safe-area-inset-top))}
   .print-footer{padding-bottom:calc(10px + env(safe-area-inset-bottom));flex-wrap:wrap}

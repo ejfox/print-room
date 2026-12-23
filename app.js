@@ -1409,7 +1409,8 @@ function showPrint(work, restoreFocus) {
 }
 function fitPrint() {
   if (!printDialog.open || !print.naturalWidth) return;
-  const factor = Math.min(1, (stage.clientWidth - 24) / print.naturalWidth, (stage.clientHeight - 24) / print.naturalHeight);
+  // as big as the window allows, small ones too
+  const factor = Math.min(stage.clientWidth / print.naturalWidth, stage.clientHeight / print.naturalHeight);
   fitWidth = print.naturalWidth * factor; fitHeight = print.naturalHeight * factor;
   print.width = Math.round(fitWidth); print.height = Math.round(fitHeight);
   print.hidden = false;
@@ -1782,8 +1783,10 @@ function walkable(T) {
     return zoom !== zoomTarget;
   }
   const sharpFaces = [];
-  let sharpRequest, sharpReady;
-  // the GPU takes 50-100 ms to swallow a sharp copy: a stutter mid-stride, invisible once you've stopped
+  let sharpRequest;
+  // the GPU takes 50-100 ms to swallow a sharp copy (a big map, up to a second): a stutter mid-stride, invisible
+  // once you've stopped. So they wait here, and go up one a frame when you do
+  const uploads = [];
   const SETTLE = 180;
   const lastPose = [];
   let movedAt = 0;
@@ -1800,9 +1803,10 @@ function walkable(T) {
   const printPosition = new T.Vector3();
   const offset = new T.Vector3();
   const coarse = matchMedia('(pointer: coarse)').matches;
-  // a 2K texture is ~15 MB of GPU memory, a 4K one ~45–90; phones only get 2K ones
-  let SHARP_KEEP = 12;
-  if (coarse) SHARP_KEEP = 2;
+  // how many megapixels of sharp copies to hold on to (5 MB of GPU memory each); phones hold two 2K prints
+  let SHARP_BUDGET = 250;
+  if (coarse) SHARP_BUDGET = 8;
+  const megapixels = face => face.userData.sharp.image.width * face.userData.sharp.image.height / 1e6;
 
   // Pictures are decoded (and shrunk to `limit`, long edge) in a worker that hands back raw pixels, bottom row first.
   // An <img> or ImageBitmap texture still decodes and converts while the frame waits: in Safari a 2048 px map cost
@@ -1852,12 +1856,21 @@ function walkable(T) {
   }
   async function picture(work, limit) {
     const url = work.texture(limit);
-    try { return fill(new T.Texture(), await decode(url, limit)); } catch { return loader.loadAsync(url); }
+    let longest;
+    if (work.local) longest = limit;   // Cloudinary has already sized the others
+    try { return fill(new T.Texture(), await decode(url, longest)); } catch { return loader.loadAsync(url); }
   }
   function fillFolds() {
     return Promise.all(foldPictures.map(async ([texture, url]) => {
-      try { fill(texture, await decode(url)); } catch { texture.image = (await loader.loadAsync(url)).image; texture.needsUpdate = true; }
-      renderer.initTexture(texture); invalidate();
+      const pixels = await decode(url).catch(() => undefined);
+      let image;
+      if (!pixels) image = (await loader.loadAsync(url)).image;
+      uploads.push(() => {
+        if (pixels) fill(texture, pixels);
+        else { texture.image = image; texture.needsUpdate = true; }
+        renderer.initTexture(texture);
+      });
+      invalidate();
     }));
   }
   function configure(texture, work) {
@@ -1895,13 +1908,18 @@ function walkable(T) {
     const data = face.userData;
     if (!data.work.pin || data.sharp || data.pinning) return;
     data.pinning = true;
-    try {
-      const texture = configure(await picture(data.work, renderer.capabilities.maxTextureSize), data.work);
+    const show = texture => {
+      data.pinning = false;
       if (!near(data.work.room, currentRoom, 2)) { texture.dispose(); return; }
       renderer.initTexture(texture);
       data.sharp = texture; data.sharpLimit = Infinity;
       assign(face, texture);
-    } finally { data.pinning = false; }
+    };
+    try {
+      const texture = configure(await picture(data.work, renderer.capabilities.maxTextureSize), data.work);
+      uploads.push(() => show(texture));
+      invalidate();
+    } catch { data.pinning = false; }
   }
   function release(face) {
     const data = face.userData;
@@ -2160,10 +2178,34 @@ function walkable(T) {
     marker.position.set(x, .012, z); marker.visible = true;
     glideAlong([{x, z, yaw, pitch: pitch * .5}]);
   }
-  // swap in a sharper texture for the one print the visitor is standing in front of
+  // the long edge, in pixels, this print needs to look sharp from here (at the zoom we're heading for)
+  const frustum = new T.Frustum(), viewMatrix = new T.Matrix4();
+  function pixelsNeeded(face, reach) {
+    const work = face.userData.work;
+    face.getWorldPosition(printPosition);
+    offset.subVectors(printPosition, camera.position);
+    const cos = Math.cos(work.yaw), sin = Math.sin(work.yaw);
+    // distance to the nearest point of the print, not its centre: you can stand at the edge of a big one
+    const along = Math.max(0, Math.abs(offset.x * cos - offset.z * sin) - work.width / 2);
+    const up = Math.max(0, Math.abs(offset.y) - work.dh / 2);
+    const away = Math.max(.3, Math.hypot(offset.x * sin + offset.z * cos, along, up));
+    const tall = canvas.height * reach / (2 * away * Math.tan(baseFov * Math.PI / 360));
+    return Math.max(work.width, work.dh) * tall;
+  }
+  function limitFor(face, reach) {
+    const work = face.userData.work;
+    const need = pixelsNeeded(face, reach);
+    if (need <= PREVIEW) return 0;   // the preview will do
+    let limit = 2048;
+    if (!coarse && need > 2048) limit = 4096;
+    if (!coarse && need > 4096) limit = Infinity;
+    const native = Math.max(work.w, work.h) * (work.hw || work.w) / work.w;
+    return Math.min(renderer.capabilities.maxTextureSize, limit, native);
+  }
+  // swap in sharper textures for the prints in view, the one you're looking at first
   function refine() {
     const stopped = settled();
-    if (stopped && sharpReady) { const show = sharpReady; sharpReady = undefined; show(); }
+    if (stopped && uploads.length) { uploads.shift()(); invalidate(); }
     camera.getWorldDirection(forward);
     // the print you're looking at: the one nearest the middle of the view, within reach
     // (zoomed in, a far print fills the view as a near one would: same test, scaled)
@@ -2188,31 +2230,39 @@ function walkable(T) {
       dwell = {face: candidate, since: performance.now()};
       setTimeout(invalidate, 750);
     } else if (performance.now() - dwell.since >= 700) markSeen(candidate.userData.work);
-    if (candidate && (Math.max(candidate.userData.work.w, candidate.userData.work.hw || 0) <= PREVIEW || candidate.userData.sharpFailed)) candidate = undefined;
-    if (!candidate) return;
-    const work = candidate.userData.work;
-    // 2048 is already native resolution at viewing distance; 4096 only earns its ~90 MB zoomed in
-    let limit = 2048;
-    if (!coarse && reach > 1.5) limit = 4096;
-    limit = Math.min(renderer.capabilities.maxTextureSize, limit, Math.max(work.w, work.hw || 0));
-    if (work.pin) return;
-    // already sharp enough: keep it, and mark it most recently looked at
-    if (candidate.userData.sharp && candidate.userData.sharpLimit >= limit) {
-      sharpFaces.splice(sharpFaces.indexOf(candidate), 1); sharpFaces.push(candidate);
-      return;
-    }
-    if (sharpRequest || sharpReady || !stopped) return;
-    sharpRequest = candidate;
-    picture(work, limit).then(texture => { sharpReady = () => {
-      if (!near(work.room, currentRoom, 1) || !candidate.userData.preview) { texture.dispose(); return; }
-      // zoomed in on a print that was 2048: the bigger copy replaces it
-      if (candidate.userData.sharp) dropSharp(candidate);
-      candidate.userData.sharp = configure(texture, work); candidate.userData.sharpLimit = limit;
-      assign(candidate, texture);
-      sharpFaces.push(candidate);
-      // keep the last few prints you looked at sharp, so looking back (or zooming again) is instant
-      while (sharpFaces.length > SHARP_KEEP) dropSharp(sharpFaces[0]);
-    }; }).catch(() => { candidate.userData.sharpFailed = true; }).finally(() => { sharpRequest = undefined; invalidate(); });
+    if (sharpRequest || uploads.length || (!stopped && zoomTarget === 1)) return;
+    frustum.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const inView = faces.filter(face => face.userData.preview && face.userData.work.room === currentRoom && frustum.intersectsObject(face));
+    const aimOf = face => {
+      offset.subVectors(face.getWorldPosition(printPosition), camera.position);
+      return offset.dot(forward) / offset.length();
+    };
+    inView.sort((a, b) => aimOf(b) - aimOf(a));
+    let limit = 0;
+    const next = inView.find(face => {
+      const data = face.userData;
+      if (data.work.pin || data.sharpFailed) return false;
+      limit = limitFor(face, reach);
+      return limit > PREVIEW && (!data.sharp || data.sharpLimit < limit);
+    });
+    if (!next) return;
+    const work = next.userData.work;
+    sharpRequest = next;
+    picture(work, limit).then(texture => { uploads.push(() => {
+      if (!near(work.room, currentRoom, 1) || !next.userData.preview) { texture.dispose(); return; }
+      // a closer look: the bigger copy replaces the one that was there
+      if (next.userData.sharp) dropSharp(next);
+      next.userData.sharp = configure(texture, work); next.userData.sharpLimit = limit;
+      assign(next, texture);
+      sharpFaces.push(next);
+      // over budget: let go of the oldest ones you can't see
+      let held = sharpFaces.reduce((sum, face) => sum + megapixels(face), 0);
+      for (const face of [...sharpFaces]) {
+        if (held <= SHARP_BUDGET) break;
+        if (inView.includes(face)) continue;
+        held -= megapixels(face); dropSharp(face);
+      }
+    }); }).catch(() => { next.userData.sharpFailed = true; }).finally(() => { sharpRequest = undefined; invalidate(); });
   }
   function dropSharp(face) {
     const index = sharpFaces.indexOf(face);
@@ -2594,6 +2644,8 @@ function walkable(T) {
     $('status').hidden = true;
     autoTour.disabled = false;
     nearRoom(currentRoom);
+    // wall texts and labels go up now too, not the first time you turn to them
+    scene.traverse(mesh => { if (mesh.material?.map?.image) renderer.initTexture(mesh.material.map); });
     fillFolds().catch(() => {});   // last: they're big, and small on their bench until you pick one up
   });
   return api;
