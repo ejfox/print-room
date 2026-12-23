@@ -10,8 +10,6 @@ import {makeFoldMap} from './fold.js';
 const DATA = await fetch('gallery.json').then(response => response.json());
 // who the room belongs to, for the printed catalogue (gallery.json `site`; the 417am room predates it)
 const SITE = {name: '417am', url: '417am.party/print-room', ...DATA.site};
-// set once the 3D view exists: lets textures that finish loading (fold maps) ask for a redraw
-let invalidateSoon = () => {};
 // the entrance room's floor is covered in letter-size prints you can kick around
 const PILE_ROOM = 0;
 const PILE_COUNT = 1024;
@@ -46,7 +44,11 @@ function toWork(work) {
     original: source,
     dither,
     texture(limit) {
-      if (work.local) return limit <= 1024 ? `img/${work.id}-lo.jpg` : source;   // map room: local lo/hi jpgs
+      if (work.local) {   // map room: local jpgs, lo (1024) / mid (2048, if gallery.json says `mid`) / hi
+        if (limit <= 1024) return `img/${work.id}-lo.jpg`;
+        if (DATA.mid && limit <= 2048 && Math.max(work.w, work.h) > 2048) return `img/${work.id}-mid.jpg`;
+        return source;
+      }
       if (sourceWidth <= limit) return source;
       return cloudinary(source, limit, dither);
     },
@@ -902,12 +904,16 @@ function buildSpace(T, scene, works) {
   }
   mergeStatic(T, scene, roomGroups);
   // folding maps (gallery.json `folds`), added after the merge so their panels can move
+  // their pictures are filled in later, decoded in a worker (walkable's fillFolds)
+  const foldPictures = [];
   const folds = (DATA.folds ?? []).map(spec => {
-    const texture = new T.TextureLoader().load(spec.image, () => invalidateSoon());
+    const texture = new T.Texture();
+    foldPictures.push([texture, spec.image]);
     texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 8;
     let backTexture;
     if (spec.back) {
-      backTexture = new T.TextureLoader().load(spec.back, () => invalidateSoon());
+      backTexture = new T.Texture();
+      foldPictures.push([backTexture, spec.back]);
       backTexture.colorSpace = T.SRGBColorSpace; backTexture.anisotropy = 8;
     }
     const fold = makeFoldMap(T, {...spec, texture, backTexture});
@@ -916,7 +922,7 @@ function buildSpace(T, scene, works) {
     for (const mesh of fold.meshes) mesh.userData.fold = fold;
     return fold;
   });
-  return {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts, folds};
+  return {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts, folds, foldPictures};
 }
 
 // Static scenery costs a draw call per mesh: thousands of frames, walls, slabs and benches.
@@ -1589,7 +1595,7 @@ function walkable(T) {
   scene.fog = new T.Fog(scene.background, 24, 64);
   // nothing past the fog's end (64 m) shows but fog colour, so nothing past it is drawn
   const camera = new T.PerspectiveCamera(58, 1, .07, 64); camera.rotation.order = 'YXZ';
-  const {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts, folds} = buildSpace(T, scene, works);
+  const {faces, palette, roomGroups, screenSlots, screenGlows, scriptMounts, folds, foldPictures} = buildSpace(T, scene, works);
   // ---------- live scripts: compile when you come near, run only in the room you're in ----------
   function scriptsNear(index) {
     for (const mount of scriptMounts) {
@@ -1776,15 +1782,84 @@ function walkable(T) {
     return zoom !== zoomTarget;
   }
   const sharpFaces = [];
-  let sharpRequest;
+  let sharpRequest, sharpReady;
+  // the GPU takes 50-100 ms to swallow a sharp copy: a stutter mid-stride, invisible once you've stopped
+  const SETTLE = 180;
+  const lastPose = [];
+  let movedAt = 0;
+  function settled() {
+    const pose = [camera.position.x, camera.position.z, yaw, pitch, zoom];
+    if (pose.some((value, i) => value !== lastPose[i])) {
+      pose.forEach((value, i) => { lastPose[i] = value; });
+      movedAt = performance.now();
+      setTimeout(invalidate, SETTLE + 20);
+    }
+    return performance.now() - movedAt >= SETTLE;
+  }
   const forward = new T.Vector3();
   const printPosition = new T.Vector3();
   const offset = new T.Vector3();
   const coarse = matchMedia('(pointer: coarse)').matches;
-  // a 4K texture is ~45–90 MB of GPU memory; phones get 2K ones
-  let SHARP_KEEP = 3;
+  // a 2K texture is ~15 MB of GPU memory, a 4K one ~45–90; phones only get 2K ones
+  let SHARP_KEEP = 12;
   if (coarse) SHARP_KEEP = 2;
 
+  // Pictures are decoded (and shrunk to `limit`, long edge) in a worker that hands back raw pixels, bottom row first.
+  // An <img> or ImageBitmap texture still decodes and converts while the frame waits: in Safari a 2048 px map cost
+  // over 100 ms and a 50 MP one over a second. Raw pixels go up in about 10.
+  const decoderSource = `onmessage = async ({data: {id, url, limit}}) => {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(url + ': ' + response.status);
+      const bitmap = await createImageBitmap(await response.blob());
+      const shrink = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
+      const width = Math.round(bitmap.width * shrink), height = Math.round(bitmap.height * shrink);
+      const c = new OffscreenCanvas(width, height).getContext('2d', {willReadFrequently: true});
+      c.imageSmoothingQuality = 'high';
+      c.translate(0, height); c.scale(1, -1); c.drawImage(bitmap, 0, 0, width, height);
+      bitmap.close();
+      const {buffer} = c.getImageData(0, 0, width, height).data;
+      postMessage({id, buffer, width, height}, [buffer]);
+    } catch (error) { postMessage({id, error: String(error)}); }
+  };`;
+  const decoderUrl = URL.createObjectURL(new Blob([decoderSource], {type: 'text/javascript'}));
+  const decoding = new Map();
+  const decoders = [1, 2, 3].map(() => {
+    const decoder = new Worker(decoderUrl);
+    decoder.onmessage = ({data}) => {
+      const {resolve, reject} = decoding.get(data.id);
+      decoding.delete(data.id);
+      if (data.error) reject(new Error(data.error));
+      else resolve(data);
+    };
+    return decoder;
+  });
+  let decodes = 0;
+  function decode(url, limit = renderer.capabilities.maxTextureSize) {
+    return new Promise((resolve, reject) => {
+      decodes += 1;
+      decoding.set(decodes, {resolve, reject});
+      decoders[decodes % decoders.length].postMessage({id: decodes, url: new URL(url, location.href).href, limit});
+    });
+  }
+  function fill(texture, {buffer, width, height}) {
+    texture.isDataTexture = true; texture.flipY = false;
+    texture.image = {data: new Uint8Array(buffer), width, height};
+    // the GPU has it now: let go of the pixels
+    texture.onUpdate = () => { texture.image.data = null; texture.onUpdate = null; };
+    texture.needsUpdate = true;
+    return texture;
+  }
+  async function picture(work, limit) {
+    const url = work.texture(limit);
+    try { return fill(new T.Texture(), await decode(url, limit)); } catch { return loader.loadAsync(url); }
+  }
+  function fillFolds() {
+    return Promise.all(foldPictures.map(async ([texture, url]) => {
+      try { fill(texture, await decode(url)); } catch { texture.image = (await loader.loadAsync(url)).image; texture.needsUpdate = true; }
+      renderer.initTexture(texture); invalidate();
+    }));
+  }
   function configure(texture, work) {
     texture.colorSpace = T.SRGBColorSpace;
     texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -1806,13 +1881,27 @@ function walkable(T) {
     const data = face.userData;
     if (data.preview || data.loading) return data.loading ?? Promise.resolve();
     const work = data.work;
-    data.loading = loader.loadAsync(work.texture(PREVIEW)).catch(() => loader.loadAsync(work.image)).then(texture => {
+    data.loading = picture(work, PREVIEW).catch(() => loader.loadAsync(work.image)).then(texture => {
       if (!near(work.room, currentRoom, 2)) { texture.dispose(); return; }
       data.preview = configure(texture, work);
+      renderer.initTexture(texture);   // now, not in the frame where you first turn to it
       if (data.sharp) return;
       assign(face, texture);
     }).finally(() => { data.loading = undefined; });
     return data.loading;
+  }
+  // `pin` works stay at full size the whole time you're near them, whatever you look at
+  async function loadPinned(face) {
+    const data = face.userData;
+    if (!data.work.pin || data.sharp || data.pinning) return;
+    data.pinning = true;
+    try {
+      const texture = configure(await picture(data.work, renderer.capabilities.maxTextureSize), data.work);
+      if (!near(data.work.room, currentRoom, 2)) { texture.dispose(); return; }
+      renderer.initTexture(texture);
+      data.sharp = texture; data.sharpLimit = Infinity;
+      assign(face, texture);
+    } finally { data.pinning = false; }
   }
   function release(face) {
     const data = face.userData;
@@ -1826,7 +1915,10 @@ function walkable(T) {
     scriptsNear(index);
     for (const face of faces) {
       const room = face.userData.work.room;
-      if (near(room, index, 1)) loadPreview(face).catch(() => {});
+      if (near(room, index, 1)) {
+        loadPreview(face).catch(() => {});
+        loadPinned(face).catch(() => {});
+      }
       else if (!near(room, index, 2) && face.userData.preview) release(face);
     }
     invalidate();
@@ -1879,7 +1971,6 @@ function walkable(T) {
   function invalidate() {
     if (!frame) frame = requestAnimationFrame(render);
   }
-  invalidateSoon = invalidate;
   // walking has weight: velocity eases toward the keys, the head bobs with the stride
   function step(dt) {
     const forwardAmount = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
@@ -2071,6 +2162,8 @@ function walkable(T) {
   }
   // swap in a sharper texture for the one print the visitor is standing in front of
   function refine() {
+    const stopped = settled();
+    if (stopped && sharpReady) { const show = sharpReady; sharpReady = undefined; show(); }
     camera.getWorldDirection(forward);
     // the print you're looking at: the one nearest the middle of the view, within reach
     // (zoomed in, a far print fills the view as a near one would: same test, scaled)
@@ -2102,14 +2195,15 @@ function walkable(T) {
     let limit = 2048;
     if (!coarse && reach > 1.5) limit = 4096;
     limit = Math.min(renderer.capabilities.maxTextureSize, limit, Math.max(work.w, work.hw || 0));
+    if (work.pin) return;
     // already sharp enough: keep it, and mark it most recently looked at
     if (candidate.userData.sharp && candidate.userData.sharpLimit >= limit) {
       sharpFaces.splice(sharpFaces.indexOf(candidate), 1); sharpFaces.push(candidate);
       return;
     }
-    if (sharpRequest) return;
+    if (sharpRequest || sharpReady || !stopped) return;
     sharpRequest = candidate;
-    loader.loadAsync(work.texture(limit)).then(texture => {
+    picture(work, limit).then(texture => { sharpReady = () => {
       if (!near(work.room, currentRoom, 1) || !candidate.userData.preview) { texture.dispose(); return; }
       // zoomed in on a print that was 2048: the bigger copy replaces it
       if (candidate.userData.sharp) dropSharp(candidate);
@@ -2118,7 +2212,7 @@ function walkable(T) {
       sharpFaces.push(candidate);
       // keep the last few prints you looked at sharp, so looking back (or zooming again) is instant
       while (sharpFaces.length > SHARP_KEEP) dropSharp(sharpFaces[0]);
-    }).catch(() => { candidate.userData.sharpFailed = true; }).finally(() => { sharpRequest = undefined; invalidate(); });
+    }; }).catch(() => { candidate.userData.sharpFailed = true; }).finally(() => { sharpRequest = undefined; invalidate(); });
   }
   function dropSharp(face) {
     const index = sharpFaces.indexOf(face);
@@ -2500,6 +2594,7 @@ function walkable(T) {
     $('status').hidden = true;
     autoTour.disabled = false;
     nearRoom(currentRoom);
+    fillFolds().catch(() => {});   // last: they're big, and small on their bench until you pick one up
   });
   return api;
 }

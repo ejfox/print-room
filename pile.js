@@ -32,7 +32,14 @@ export function makePile(T, {count, rect, inside, works, thumb, onchange, seed =
   map.anisotropy = 4;
   const picks = [];
   for (let k = 0; k < COLS * ROWS; k++) picks.push(works[Math.floor(k * works.length / (COLS * ROWS))]);
-  let dirty = false;
+  // the whole atlas goes up at once, so send it a few times while the prints arrive, not once per print
+  let dirty = false, waiting = picks.length;
+  function settle() {
+    waiting -= 1;
+    if (waiting % 32) return;
+    dirty = true;
+    onchange?.();
+  }
   picks.forEach((work, k) => {
     const image = new Image();
     image.crossOrigin = 'anonymous';
@@ -42,9 +49,9 @@ export function makePile(T, {count, rect, inside, works, thumb, onchange, seed =
       // the whole slot first (its gutter gets the print's outer edge), then the print itself inside
       ctx.drawImage(image, sx, sy, SLOT, SLOT);
       ctx.drawImage(image, sx + GUTTER, sy + GUTTER, CELL_PX, CELL_PX);
-      dirty = true;
-      onchange?.();
+      settle();
     };
+    image.onerror = settle;
     image.src = thumb(work);
   });
 

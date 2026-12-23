@@ -46,4 +46,7 @@ WASD to walk, Shift to run, drag to look, and middle button to zoom. Click a wor
 }
 ```
 
+`"mid": true` at the top level means every local work over 2048 px also has an `img/<id>-mid.jpg` (2048 px), used
+when you stand in front of it; without it the room loads the full image. `"pin": true` on a work keeps it at full size.
+
 Works without `local` are Cloudinary URLs, resized on the fly (the 417am setup).
