@@ -255,6 +255,8 @@ export function makePile(T, {count, rect, inside, works, thumb, onchange, seed =
         tilt[i] += tiltSpeed[i] * dt;
         tiltSpeed[i] *= Math.exp(-1.8 * dt);
       } else {
+        // sit on the ground: a sheet left a millimetre up never settles, and the room redraws forever
+        py[i] = ground;
         const friction = Math.exp(-5.5 * dt);
         vx[i] *= friction; vz[i] *= friction;
         tiltSpeed[i] = 0;

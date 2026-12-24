@@ -2304,6 +2304,11 @@ function walkable(T) {
     if (glide) leaveHeld();
     folding = carry(wall) || folding;
     refine();
+    // half the pixels while you move, all of them when you stop or zoom in: a Retina window is 5-7 megapixels
+    // a frame, enough to starve OBS on the same GPU
+    let density = Math.min(devicePixelRatio, 2);
+    if (!coarse && zoomTarget === 1 && !settled()) density = Math.max(1, density / 2);
+    if (renderer.getPixelRatio() !== density) renderer.setPixelRatio(density);
     renderer.render(scene, camera);
     drawMap(camera.position, yaw);
     // without per-frame video callbacks, a playing screen keeps the loop running
